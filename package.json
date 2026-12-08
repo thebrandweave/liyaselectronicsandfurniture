@@ -1,5 +1,5 @@
 {
-  "name": "liyas-mongodb",
+  "name": "liyas-sql",
   "version": "0.1.0",
   "private": true,
   "engines": {
@@ -8,8 +8,9 @@
   "scripts": {
     "dev": "next dev --hostname 127.0.0.1 --port 5173",
     "build": "next build --webpack",
-    "start": "next start --hostname 127.0.0.1 --port 5173",
+    "start": "next start",
     "db:check": "node --env-file=.env.local scripts/check-database.mjs",
+    "db:migrate": "node --env-file=.env.local scripts/migrate-mongo-to-mysql.mjs",
     "test": "node --experimental-strip-types --test tests/store.test.ts",
     "format": "prettier --write \"app/**/*.{ts,tsx,css}\" \"components/*.tsx\" \"lib/**/*.ts\" package.json"
   },
@@ -26,6 +27,7 @@
     "input-otp": "^1.4.2",
     "lucide-react": "^1.31.0",
     "mongodb": "^7.0.0",
+    "mysql2": "^3.26.1",
     "next": "16.2.6",
     "next-themes": "^0.4.6",
     "radix-ui": "^1.6.7",

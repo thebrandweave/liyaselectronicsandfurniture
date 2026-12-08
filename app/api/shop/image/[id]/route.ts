@@ -1,9 +1,7 @@
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-import { getProductImageBucket } from "@/lib/product-images";
-import { ObjectId } from "mongodb";
-import { Readable } from "node:stream";
+import { getProductImage, isValidProductImageId } from "@/lib/product-images";
 
 export async function GET(
   _req: Request,
@@ -12,26 +10,20 @@ export async function GET(
   try {
     const { id } = await context.params;
 
-    if (!ObjectId.isValid(id)) {
+    if (!isValidProductImageId(id)) {
       return new Response("Image not found", { status: 404 });
     }
 
-    const objectId = new ObjectId(id);
-    const bucket = await getProductImageBucket();
-    const file = await bucket.find({ _id: objectId }).next();
+    const file = await getProductImage(id);
 
     if (!file) {
       return new Response("Image not found", { status: 404 });
     }
 
-    const nodeStream = bucket.openDownloadStream(objectId);
-    const webStream = Readable.toWeb(nodeStream) as ReadableStream;
-
-    return new Response(webStream, {
+    return new Response(new Uint8Array(file.data), {
       headers: {
-        "Content-Type":
-          String(file.metadata?.contentType || "application/octet-stream"),
-        "Content-Length": String(file.length),
+        "Content-Type": file.contentType,
+        "Content-Length": String(file.size),
         "Cache-Control": "public, max-age=31536000, immutable",
       },
     });

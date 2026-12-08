@@ -4,6 +4,7 @@ export const dynamic = "force-dynamic";
 import { getStoreUser } from "@/app/auth";
 import { list, save, updateOrderStatus } from "@/lib/store";
 import { seed } from "@/lib/catalog";
+import { isValidOrigin } from "@/lib/request-origin";
 import { z } from "zod";
 
 const out = (data: unknown, status = 200) =>
@@ -187,7 +188,7 @@ export async function GET(req: Request) {
     return out(
       {
         error:
-          "Cannot load MongoDB data. Check .env.local and run npm run db:check in your terminal.",
+          "Cannot load SQL database data. Check .env.local and run npm run db:check in your terminal.",
       },
       503,
     );
@@ -196,7 +197,7 @@ export async function GET(req: Request) {
 
 export async function POST(req: Request) {
   try {
-    if (req.headers.get("origin") !== new URL(req.url).origin) {
+    if (!isValidOrigin(req)) {
       return out({ error: "Invalid request origin" }, 403);
     }
 

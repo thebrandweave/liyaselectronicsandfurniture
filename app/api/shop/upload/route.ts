@@ -2,7 +2,8 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 import { getStoreUser } from "@/app/auth";
-import { getProductImageBucket } from "@/lib/product-images";
+import { saveProductImage } from "@/lib/product-images";
+import { isValidOrigin } from "@/lib/request-origin";
 
 const MAX_IMAGE_SIZE = 5 * 1024 * 1024;
 const ALLOWED_IMAGE_TYPES = new Set([
@@ -17,7 +18,7 @@ const out = (data: unknown, status = 200) =>
 
 export async function POST(req: Request) {
   try {
-    if (req.headers.get("origin") !== new URL(req.url).origin) {
+    if (!isValidOrigin(req)) {
       return out({ error: "Invalid request origin" }, 403);
     }
 
@@ -51,32 +52,20 @@ export async function POST(req: Request) {
     }
 
     const buffer = Buffer.from(await image.arrayBuffer());
-    const bucket = await getProductImageBucket();
-
     const safeName = image.name
       .replace(/[^a-zA-Z0-9._-]/g, "-")
       .slice(-120);
 
-    const upload = bucket.openUploadStream(
-      `${crypto.randomUUID()}-${safeName || "product-image"}`,
-      {
-        metadata: {
-          contentType: image.type,
-          uploadedBy: user.userId,
-          uploadedAt: new Date(),
-        },
-      },
-    );
-
-    await new Promise<void>((resolve, reject) => {
-      upload.once("error", reject);
-      upload.once("finish", () => resolve());
-      upload.end(buffer);
+    const saved = await saveProductImage({
+      filename: `${crypto.randomUUID()}-${safeName || "product-image"}`,
+      contentType: image.type,
+      data: buffer,
+      uploadedBy: user.userId,
     });
 
     return out({
       ok: true,
-      url: `/api/shop/image/${upload.id.toString()}`,
+      url: `/api/shop/image/${saved.id}`,
     });
   } catch (e) {
     console.error(

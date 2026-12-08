@@ -1,48 +1,84 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createRecordStore } from "../lib/record-store.ts";
+import { createRecordStore, type SqlExecutor } from "../lib/record-store.ts";
+
+type Row = {
+  id: string;
+  kind: string;
+  owner: string;
+  data: string;
+  created: string;
+};
 
 function fixture() {
-  const documents = new Map<string, any>();
-  const matches = (doc: any, filter: any) =>
-    Object.entries(filter).every(([key, value]) => doc[key] === value);
-  const collection: any = {
-    find(filter: any) {
-      return {
-        sort() {
-          return {
-            async toArray() {
-              return [...documents.values()].filter((d) => matches(d, filter));
-            },
-          };
-        },
-      };
-    },
-    async updateOne(filter: any, update: any, options?: any) {
-      let doc = documents.get(filter._id);
-      if (!doc || !matches(doc, filter)) {
-        if (!options?.upsert) return { matchedCount: 0 };
-        if (doc) throw new Error("duplicate ID");
-        doc = { ...filter, ...update.$setOnInsert };
+  const rows = new Map<string, Row>();
+  const key = (id: string, kind: string) => `${kind}\0${id}`;
+
+  const executor: SqlExecutor = {
+    async execute(sql: string, params: (string | number | boolean | null)[] = []) {
+      const normalized = sql.replace(/\s+/g, " ").trim().toUpperCase();
+
+      if (normalized.startsWith("SELECT")) {
+        const hasOwner = normalized.includes("AND OWNER = ?");
+        const kind = String(params[0]);
+        const owner = hasOwner ? String(params[1]) : undefined;
+        const matched = [...rows.values()]
+          .filter(
+            (r) =>
+              r.kind === kind && (owner === undefined || r.owner === owner),
+          )
+          .sort((a, b) =>
+            a.created === b.created
+              ? a.id.localeCompare(b.id)
+              : a.created.localeCompare(b.created),
+          )
+          .map(({ id, data, created }) => ({ id, data, created }));
+        return [matched, []];
       }
-      for (const [key, value] of Object.entries(update.$set)) {
-        if (key === "data.status") doc.data.status = value;
-        else doc[key] = value;
+
+      if (normalized.startsWith("INSERT INTO RECORDS")) {
+        const [id, kind, owner, data, created] = params.map(String);
+        const k = key(id, kind);
+        const existing = rows.get(k);
+        if (existing) {
+          existing.data = data;
+        } else {
+          rows.set(k, { id, kind, owner, data, created });
+        }
+        return [{ affectedRows: 1 }, []];
       }
-      documents.set(filter._id, doc);
-      return { matchedCount: 1 };
+
+      if (normalized.startsWith("UPDATE RECORDS")) {
+        const [status, id] = params.map(String);
+        const existing = rows.get(key(id, "order"));
+        if (!existing) {
+          return [{ affectedRows: 0 }, []];
+        }
+        const parsed = JSON.parse(existing.data);
+        parsed.status = status;
+        existing.data = JSON.stringify(parsed);
+        return [{ affectedRows: 1 }, []];
+      }
+
+      throw new Error(`Unexpected SQL in test fixture: ${sql}`);
     },
   };
-  return createRecordStore(collection);
+
+  return createRecordStore(executor);
 }
 
 test("records retain IDs and creation time, and are isolated by owner and kind", async () => {
   const store = fixture();
-  await store.save("state-alice", "state", "alice", { cart: [{ id: "sofa", qty: 1 }] });
+  await store.save("state-alice", "state", "alice", {
+    cart: [{ id: "sofa", qty: 1 }],
+  });
   await store.save("state-bob", "state", "bob", { cart: [] });
   await store.save("product-1", "product", "alice", { name: "Chair" });
   const before = (await store.list("state", "alice"))[0];
-  await store.save("state-alice", "state", "other", { cart: [], ignored: undefined });
+  await store.save("state-alice", "state", "other", {
+    cart: [],
+    ignored: undefined,
+  });
   const after = (await store.list("state", "alice"))[0];
   assert.equal(after.id, before.id);
   assert.equal(after.created, before.created);

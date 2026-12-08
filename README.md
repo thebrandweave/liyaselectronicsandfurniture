@@ -1,48 +1,31 @@
-# Liya’s — MongoDB local edition
+# Liya’s Electronics & Furniture — MySQL / MariaDB Edition
 
-This is the existing Liya’s storefront converted to Next.js on Node.js and MongoDB. It preserves the logo, Inter/Cormorant fonts, responsive drawer, GSAP animations, catalogue, admin product editing, cart, wishlist, demonstration orders and enquiries.
+This is the Liya’s storefront running on Next.js (Node.js) and **MySQL / MariaDB**. All UI, fonts, layouts, animations, catalogue, admin product editing, cart, wishlist, orders, reviews, and uploaded product images are preserved with zero design changes.
 
-## Setup on Windows
+## Local Setup
 
-1. Install Node.js 22.13 or newer.
-2. Extract this ZIP into a NEW folder, open that folder in VS Code, and open a PowerShell terminal.
-3. Run `npm ci`.
-4. Run `Copy-Item .env.example .env.local`.
-5. Edit `.env.local` and replace MONGODB_URI with your own Atlas connection URI. Set MONGODB_DB=liyas_store. Never share or commit this file.
-6. In Atlas, create a database user with read/write access to liyas_store. Add your current public IP to the project IP access list. Use Atlas > Connect > Drivers to obtain the URI. Replace the password placeholder with the database user's password (URL-encode special characters).
-7. Run `npm run db:check`. This pings MongoDB and creates the records collection/index. It prints no connection credentials.
-8. Run `npm run dev` and open http://localhost:5173.
-9. Manage products at http://localhost:5173/admin/products.
+1. Install Node.js 22.13 or newer and MySQL 8+ (or MariaDB 10.6+).
+2. Run `npm ci`.
+3. Copy `.env.example` to `.env.local` and set `DATABASE_URL`, `ADMIN_EMAIL`, and `APP_URL`.
+4. Run `npm run db:check` to test the MySQL connection and create all tables (`records`, `users`, `sessions`, `product_images`).
+5. Optional — if migrating existing data from MongoDB, set `MONGODB_URI` (and `MONGODB_DB`) in `.env.local` and run `npm run db:migrate`.
+6. Run `npm run dev` and open `http://localhost:5173`.
 
-For a locally installed MongoDB Community Server, use MONGODB_URI=mongodb://127.0.0.1:27017 instead. The MongoDB server must be running.
+## Database Schema
 
-## Local account access
+Defined in `scripts/schema.sql` and created automatically on startup or via `npm run db:check`:
 
-The original ZIP used a simulated development account. This edition preserves that workflow explicitly: LOCAL_DEV_AUTH=true signs you in as LOCAL_DEV_EMAIL in development, only on localhost. Set LOCAL_DEV_EMAIL and ADMIN_EMAIL to the same email to test admin features. No password is required for this local testing mode. The dev/start scripts bind only to 127.0.0.1.
-
-Simulated authentication is always disabled by `npm run build` / `npm start` production mode. This ZIP does not provide production customer registration or password login. Integrate a production authentication provider before exposing account/admin features on another server. Visitor-supplied identity headers are never trusted.
-
-## Storage and migration
-
-The application stores records in MongoDB's `records` collection with string _id, kind, owner, data (document), and created (ISO string). It reuses a pooled MongoClient. Product edits and new products are stored here; the eight illustrative catalogue products remain in lib/catalog.ts and are overlaid by saved records. Deletes are product tombstones. Other record kinds include state, order, contact, category, brand, offer, review.
-
-The existing Cloudflare database is not imported, changed or deleted. This local edition starts with your MongoDB database and sample catalogue. If you have real D1 records, export and migrate them separately before switching real users.
-
-Orders remain demonstrations: no real payment processing, stock reservation or shipping integration has been added.
+- `records` — products, orders, customer cart/wishlist state, enquiries, categories, brands, offers, reviews, and homepage popup
+- `users` — customer & admin accounts (preserves scrypt password hashes and original MongoDB user IDs on migration)
+- `sessions` — hashed cookie sessions (`liyas_session`)
+- `product_images` — uploaded product & popup images stored as `LONGBLOB` (preserves original image IDs so `/api/shop/image/<id>` URLs remain intact)
 
 ## Commands
 
-- npm run dev — local development at port 5173
-- npm run db:check — validate Atlas access and create the database index
-- npm test — record mapping, owner isolation and order update tests (mock collection)
-- npm run build — production compilation
-- npm start — production server at port 5173; local simulated login disabled
-- npm run format — format application source
-
-No Cloudflare account, Wrangler login, D1 binding or remote proxy is used by this edition. A working MongoDB URI is required for backend operations; compilation does not require database credentials.
-
-## Validation
-
-The delivered build and record-store tests were checked without your Atlas credentials. A live Atlas connection cannot be verified until you enter your URI and run db:check. Tests use an in-memory collection double, not a real MongoDB server.
-
-Documentation: https://www.mongodb.com/docs/atlas/driver-connection/ and https://www.mongodb.com/docs/drivers/node/current/connect/mongoclient/
+- `npm run dev` — local development server on port 5173
+- `npm run db:check` — verify MySQL connection and initialize tables
+- `npm run db:migrate` — one-time migration of users, sessions, records, and GridFS images from MongoDB to MySQL
+- `npm test` — unit tests for record storage, owner isolation, and order status updates
+- `npm run build` — production Next.js compilation
+- `npm start` — production Next.js server (respects `PORT`)
+- `bash scripts/deploy-vps.sh` — build and reload on a Hostinger VPS with PM2

@@ -4,9 +4,10 @@ export const dynamic = "force-dynamic";
 import { cookies } from "next/headers";
 import { deleteSession } from "@/lib/auth-store";
 import { SESSION_COOKIE } from "@/app/auth";
+import { isSecureRequest, isValidOrigin } from "@/lib/request-origin";
 
 export async function POST(req: Request) {
-  if (req.headers.get("origin") !== new URL(req.url).origin) {
+  if (!isValidOrigin(req)) {
     return Response.json(
       { error: "Invalid request origin" },
       { status: 403 },
@@ -23,7 +24,7 @@ export async function POST(req: Request) {
   cookieStore.set(SESSION_COOKIE, "", {
     httpOnly: true,
     sameSite: "lax",
-    secure: process.env.NODE_ENV === "production",
+    secure: isSecureRequest(req),
     path: "/",
     expires: new Date(0),
   });

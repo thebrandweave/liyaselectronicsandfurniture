@@ -1,8 +1,5 @@
 import { cookies } from "next/headers";
-import {
-  findSession,
-  findUserById,
-} from "@/lib/auth-store";
+import { findSession, findUserById } from "@/lib/auth-store";
 
 export const SESSION_COOKIE = "liyas_session";
 
@@ -21,7 +18,7 @@ export async function getStoreUser() {
   if (!user) return null;
 
   return {
-    userId: user._id.toString(),
+    userId: user.id,
     email: user.email,
     displayName: user.name,
   };

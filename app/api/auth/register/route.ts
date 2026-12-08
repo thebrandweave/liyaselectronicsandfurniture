@@ -10,6 +10,7 @@ import {
   normalizeEmail,
 } from "@/lib/auth-store";
 import { SESSION_COOKIE } from "@/app/auth";
+import { isSecureRequest, isValidOrigin } from "@/lib/request-origin";
 
 const out = (data: unknown, status = 200) =>
   Response.json(data, { status });
@@ -22,7 +23,7 @@ const schema = z.object({
 
 export async function POST(req: Request) {
   try {
-    if (req.headers.get("origin") !== new URL(req.url).origin) {
+    if (!isValidOrigin(req)) {
       return out({ error: "Invalid request origin" }, 403);
     }
 
@@ -42,13 +43,13 @@ export async function POST(req: Request) {
       data.password,
     );
 
-    const session = await createSession(user._id);
+    const session = await createSession(user.id);
     const cookieStore = await cookies();
 
     cookieStore.set(SESSION_COOKIE, session.token, {
       httpOnly: true,
       sameSite: "lax",
-      secure: process.env.NODE_ENV === "production",
+      secure: isSecureRequest(req),
       path: "/",
       expires: session.expiresAt,
     });
@@ -61,7 +62,7 @@ export async function POST(req: Request) {
       },
     });
   } catch (e: any) {
-    if (e?.code === 11000) {
+    if (e?.code === "ER_DUP_ENTRY" || e?.errno === 1062) {
       return out(
         { error: "An account with this email already exists." },
         409,

@@ -1,61 +1,72 @@
-import { MongoClient, ObjectId } from "mongodb";
 import {
   createHash,
   randomBytes,
+  randomUUID,
   scryptSync,
   timingSafeEqual,
 } from "node:crypto";
+import type { RowDataPacket } from "mysql2/promise";
+import { ensureSqlSchema, getMysqlPool } from "./mysql";
 
-const uri = process.env.MONGODB_URI;
-const dbName = process.env.MONGODB_DB || "Cluster0";
-
-if (!uri) {
-  throw new Error("MONGODB_URI is not configured");
-}
-
-declare global {
-  // eslint-disable-next-line no-var
-  var __liyasAuthMongoClientPromise: Promise<MongoClient> | undefined;
-}
-
-const clientPromise =
-  global.__liyasAuthMongoClientPromise ||
-  new MongoClient(uri).connect();
-
-if (process.env.NODE_ENV !== "production") {
-  global.__liyasAuthMongoClientPromise = clientPromise;
-}
-
-export type AuthUserDocument = {
-  _id: ObjectId;
+export type AuthUserRecord = {
+  id: string;
   name: string;
   email: string;
   passwordHash: string;
   createdAt: Date;
 };
 
-export type SessionDocument = {
-  _id: ObjectId;
-  userId: ObjectId;
+export type SessionRecord = {
+  id: string;
+  userId: string;
   tokenHash: string;
   createdAt: Date;
   expiresAt: Date;
 };
 
-async function collections() {
-  const client = await clientPromise;
-  const db = client.db(dbName);
+type UserRow = RowDataPacket & {
+  id: string;
+  name: string;
+  email: string;
+  password_hash: string;
+  created_at: Date | string;
+};
 
-  const users = db.collection<AuthUserDocument>("users");
-  const sessions = db.collection<SessionDocument>("sessions");
+type SessionRow = RowDataPacket & {
+  id: string;
+  user_id: string;
+  token_hash: string;
+  created_at: Date | string;
+  expires_at: Date | string;
+};
 
-  await Promise.all([
-    users.createIndex({ email: 1 }, { unique: true }),
-    sessions.createIndex({ tokenHash: 1 }, { unique: true }),
-    sessions.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 }),
-  ]);
+function toDate(value: Date | string): Date {
+  return value instanceof Date ? value : new Date(value);
+}
 
-  return { users, sessions };
+function mapUser(row: UserRow): AuthUserRecord {
+  return {
+    id: row.id,
+    name: row.name,
+    email: row.email,
+    passwordHash: row.password_hash,
+    createdAt: toDate(row.created_at),
+  };
+}
+
+function mapSession(row: SessionRow): SessionRecord {
+  return {
+    id: row.id,
+    userId: row.user_id,
+    tokenHash: row.token_hash,
+    createdAt: toDate(row.created_at),
+    expiresAt: toDate(row.expires_at),
+  };
+}
+
+async function db() {
+  await ensureSqlSchema();
+  return getMysqlPool();
 }
 
 export function normalizeEmail(email: string) {
@@ -92,53 +103,74 @@ export function hashSessionToken(token: string) {
   return createHash("sha256").update(token).digest("hex");
 }
 
-export async function findUserByEmail(email: string) {
-  const { users } = await collections();
-  return users.findOne({ email: normalizeEmail(email) });
+export async function findUserByEmail(
+  email: string,
+): Promise<AuthUserRecord | null> {
+  const pool = await db();
+  const [rows] = await pool.execute<UserRow[]>(
+    "SELECT id, name, email, password_hash, created_at FROM users WHERE email = ? LIMIT 1",
+    [normalizeEmail(email)],
+  );
+  return rows[0] ? mapUser(rows[0]) : null;
 }
 
-export async function findUserById(id: ObjectId) {
-  const { users } = await collections();
-  return users.findOne({ _id: id });
+export async function findUserById(
+  id: string,
+): Promise<AuthUserRecord | null> {
+  const pool = await db();
+  const [rows] = await pool.execute<UserRow[]>(
+    "SELECT id, name, email, password_hash, created_at FROM users WHERE id = ? LIMIT 1",
+    [id],
+  );
+  return rows[0] ? mapUser(rows[0]) : null;
 }
 
 export async function createUser(
   name: string,
   email: string,
   password: string,
-) {
-  const { users } = await collections();
-
-  const document: AuthUserDocument = {
-    _id: new ObjectId(),
+): Promise<AuthUserRecord> {
+  const pool = await db();
+  const record: AuthUserRecord = {
+    id: randomUUID(),
     name: name.trim(),
     email: normalizeEmail(email),
     passwordHash: hashPassword(password),
     createdAt: new Date(),
   };
 
-  await users.insertOne(document);
-
-  return document;
-}
-
-export async function createSession(userId: ObjectId) {
-  const { sessions } = await collections();
-
-  const token = randomBytes(32).toString("base64url");
-  const tokenHash = hashSessionToken(token);
-
-  const expiresAt = new Date(
-    Date.now() + 30 * 24 * 60 * 60 * 1000,
+  await pool.execute(
+    "INSERT INTO users (id, name, email, password_hash, created_at) VALUES (?, ?, ?, ?, ?)",
+    [
+      record.id,
+      record.name,
+      record.email,
+      record.passwordHash,
+      record.createdAt,
+    ],
   );
 
-  await sessions.insertOne({
-    _id: new ObjectId(),
-    userId,
-    tokenHash,
-    createdAt: new Date(),
-    expiresAt,
-  });
+  return record;
+}
+
+export async function createSession(userId: string) {
+  const pool = await db();
+  const now = new Date();
+
+  // Opportunistic cleanup of expired sessions (replaces MongoDB TTL index).
+  await pool
+    .execute("DELETE FROM sessions WHERE expires_at <= ?", [now])
+    .catch(() => {});
+
+  const id = randomUUID();
+  const token = randomBytes(32).toString("base64url");
+  const tokenHash = hashSessionToken(token);
+  const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
+
+  await pool.execute(
+    "INSERT INTO sessions (id, user_id, token_hash, created_at, expires_at) VALUES (?, ?, ?, ?, ?)",
+    [id, userId, tokenHash, now, expiresAt],
+  );
 
   return {
     token,
@@ -146,19 +178,18 @@ export async function createSession(userId: ObjectId) {
   };
 }
 
-export async function findSession(token: string) {
-  const { sessions } = await collections();
-
-  return sessions.findOne({
-    tokenHash: hashSessionToken(token),
-    expiresAt: { $gt: new Date() },
-  });
+export async function findSession(token: string): Promise<SessionRecord | null> {
+  const pool = await db();
+  const [rows] = await pool.execute<SessionRow[]>(
+    "SELECT id, user_id, token_hash, created_at, expires_at FROM sessions WHERE token_hash = ? AND expires_at > ? LIMIT 1",
+    [hashSessionToken(token), new Date()],
+  );
+  return rows[0] ? mapSession(rows[0]) : null;
 }
 
 export async function deleteSession(token: string) {
-  const { sessions } = await collections();
-
-  await sessions.deleteOne({
-    tokenHash: hashSessionToken(token),
-  });
+  const pool = await db();
+  await pool.execute("DELETE FROM sessions WHERE token_hash = ?", [
+    hashSessionToken(token),
+  ]);
 }
