@@ -9,8 +9,8 @@
     "dev": "next dev --hostname 127.0.0.1 --port 5173",
     "build": "next build --webpack",
     "start": "next start",
-    "db:check": "node --env-file=.env.local scripts/check-database.mjs",
-    "db:migrate": "node --env-file=.env.local scripts/migrate-mongo-to-mysql.mjs",
+    "db:check": "node --env-file-if-exists=.env --env-file-if-exists=.env.local scripts/check-database.mjs",
+    "db:migrate": "node --env-file-if-exists=.env --env-file-if-exists=.env.local scripts/migrate-mongo-to-mysql.mjs",
     "test": "node --experimental-strip-types --test tests/store.test.ts",
     "format": "prettier --write \"app/**/*.{ts,tsx,css}\" \"components/*.tsx\" \"lib/**/*.ts\" package.json"
   },
